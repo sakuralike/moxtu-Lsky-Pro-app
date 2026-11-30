@@ -13,6 +13,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -60,6 +61,7 @@ class UploadCoordinator(private val app: MoxtuApplication) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val runner = Mutex()
     private val queueLock = Mutex()
+    private val intakeLock = Mutex()
     private val jobs = ConcurrentHashMap<String, Job>()
     private val dao get() = app.database.uploads()
     private val recovery = scope.async { queueLock.withLock { dao.recover() } }
@@ -72,7 +74,7 @@ class UploadCoordinator(private val app: MoxtuApplication) {
         return queueLock.withLock { block() }
     }
 
-    suspend fun enqueue(uris: List<Uri>, params: Map<String, String>): Int = withContext(Dispatchers.IO) {
+    suspend fun enqueue(uris: List<Uri>, params: Map<String, String>): Int = withContext(Dispatchers.IO) { intakeLock.withLock {
         val identity = withQueueLock {
             val site = app.store.preferences.value.site
             site to app.store.session(site)
@@ -80,22 +82,49 @@ class UploadCoordinator(private val app: MoxtuApplication) {
         val site = identity.first
         val session = identity.second
         val directory = File(app.filesDir, "pending").apply { mkdirs() }
+        val pendingBytes = directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
         val records = mutableListOf<UploadRecord>()
         val files = mutableListOf<File>()
+        var copiedTotal = 0L
         var inserted = false
         try {
+            require(uris.size <= MAX_URI_COUNT) { "一次最多选择 $MAX_URI_COUNT 张图片" }
             uris.forEach { uri ->
                 require(uri.scheme == "content") { "不支持的图片来源" }
                 val mime = app.contentResolver.getType(uri) ?: "image/*"
                 require(mime.startsWith("image/")) { "只能选择图片文件" }
                 var originalName = "图片_${System.currentTimeMillis()}.jpg"
-                app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor: Cursor ->
-                    if (cursor.moveToFirst()) originalName = cursor.getString(0) ?: originalName
+                var reportedSize = -1L
+                app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor: Cursor ->
+                    if (cursor.moveToFirst()) {
+                        originalName = cursor.getString(0) ?: originalName
+                        val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) reportedSize = cursor.getLong(sizeColumn)
+                    }
                 }
+                require(reportedSize <= MAX_SINGLE_BYTES || reportedSize < 0) { "单个图片不能超过 ${MAX_SINGLE_BYTES / (1024 * 1024)} MB" }
+                require(copiedTotal + reportedSize <= MAX_TOTAL_BYTES || reportedSize < 0) { "本次上传总大小不能超过 ${MAX_TOTAL_BYTES / (1024 * 1024)} MB" }
+                require(pendingBytes + copiedTotal + reportedSize <= MAX_PENDING_BYTES || reportedSize < 0) { "待上传文件总量不能超过 ${MAX_PENDING_BYTES / (1024 * 1024)} MB，请先完成或取消部分任务" }
+                require(StatFs(directory.path).availableBytes > MIN_FREE_BYTES) { "设备存储空间不足，请先清理空间" }
                 val id = UUID.randomUUID().toString()
                 val file = File(directory, id)
                 files += file
-                app.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+                app.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var copied = 0L
+                    while (true) {
+                        require(StatFs(directory.path).availableBytes > MIN_FREE_BYTES) { "设备存储空间不足，请先清理空间" }
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        copied += count
+                        require(copied <= MAX_SINGLE_BYTES) { "单个图片不能超过 ${MAX_SINGLE_BYTES / (1024 * 1024)} MB" }
+                        require(copiedTotal + copied <= MAX_TOTAL_BYTES) { "本次上传总大小不能超过 ${MAX_TOTAL_BYTES / (1024 * 1024)} MB" }
+                        require(pendingBytes + copiedTotal + copied <= MAX_PENDING_BYTES) { "待上传文件总量不能超过 ${MAX_PENDING_BYTES / (1024 * 1024)} MB，请先完成或取消部分任务" }
+                        require(StatFs(directory.path).availableBytes >= MIN_FREE_BYTES + count) { "设备存储空间不足，请先清理空间" }
+                        output.write(buffer, 0, count)
+                    }
+                    copiedTotal += copied
+                } }
                     ?: error("无法读取所选图片")
                 require(file.length() > 0) { "图片内容为空" }
                 val safeName = originalName.substringAfterLast('/').substringAfterLast('\\').take(240)
@@ -107,7 +136,14 @@ class UploadCoordinator(private val app: MoxtuApplication) {
                 withQueueLock {
                     val activeSite = app.store.preferences.value.site
                     val activeSession = app.store.session(activeSite)
-                    require(UploadPolicy.canRun(site.key, session?.scope ?: "guest", activeSite.key, activeSession?.scope)) { "站点或账号已变化，请重新选择图片" }
+                    require(UploadPolicy.canRun(
+                        site.key,
+                        session?.scope ?: "guest",
+                        activeSite.key,
+                        activeSession?.scope,
+                        site.allowHttp,
+                        activeSite.allowHttp,
+                    )) { "站点、账号或 HTTP 许可已变化，请重新选择图片" }
                     dao.insertAll(records)
                     inserted = true
                 }
@@ -117,7 +153,7 @@ class UploadCoordinator(private val app: MoxtuApplication) {
             if (!inserted) files.forEach { it.delete() }
             throw error
         }
-    }
+    } }
 
     fun startFromUser() {
         if (draining) return
@@ -190,8 +226,15 @@ class UploadCoordinator(private val app: MoxtuApplication) {
                 val site = SiteConfig(candidate.rootUrl, ApiVersion.valueOf(candidate.version), candidate.allowHttp)
                 val activePrefs = app.store.preferences.value
                 val activeSession = app.store.session(site)
-                if (!UploadPolicy.canRun(candidate.siteKey, candidate.credentialScope, activePrefs.site.key, activeSession?.scope)) {
-                    dao.transition(id, "QUEUED", "PAUSED", candidate.bytes, error = "站点或登录账号已变化，请返回原账号后重试")
+                if (!UploadPolicy.canRun(
+                        candidate.siteKey,
+                        candidate.credentialScope,
+                        activePrefs.site.key,
+                        activeSession?.scope,
+                        candidate.allowHttp,
+                        activePrefs.site.allowHttp,
+                    )) {
+                    dao.transition(id, "QUEUED", "PAUSED", candidate.bytes, error = "站点、登录账号或 HTTP 许可已变化，请返回原设置后重试")
                     return@withQueueLock null
                 }
                 if (activePrefs.wifiOnly) {
@@ -279,7 +322,14 @@ class UploadCoordinator(private val app: MoxtuApplication) {
         val record = dao.get(id) ?: return@withQueueLock
         val prefs = app.store.preferences.value
         val session = app.store.session(prefs.site)
-        require(UploadPolicy.canRun(record.siteKey, record.credentialScope, prefs.site.key, session?.scope)) { "请切换回任务所属站点和账号" }
+        require(UploadPolicy.canRun(
+            record.siteKey,
+            record.credentialScope,
+            prefs.site.key,
+            session?.scope,
+            record.allowHttp,
+            prefs.site.allowHttp,
+        )) { "请切换回任务所属站点、账号和 HTTP 许可设置" }
         require(File(record.filePath).isFile) { "本地文件已清理，请重新选择图片" }
         require(record.state in setOf("PAUSED", "FAILED", "UNCERTAIN")) { "此任务不处于可重试状态" }
         require(dao.retry(id) == 1) { "任务状态已变化，请刷新后重试" }
@@ -295,6 +345,11 @@ class UploadCoordinator(private val app: MoxtuApplication) {
     }
 
     companion object {
+        const val MAX_URI_COUNT = 200
+        const val MAX_SINGLE_BYTES = 512L * 1024 * 1024
+        const val MAX_TOTAL_BYTES = 1024L * 1024 * 1024
+        const val MAX_PENDING_BYTES = 1024L * 1024 * 1024
+        const val MIN_FREE_BYTES = 100L * 1024 * 1024
         const val JOB_ID = 58989
         const val NOTIFICATION_ID = 2301
         const val CHANNEL = "moxtu-uploads"

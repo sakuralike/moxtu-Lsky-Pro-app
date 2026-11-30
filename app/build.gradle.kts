@@ -14,13 +14,17 @@ android {
         applicationId = "sbs.moxtu.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
         create("release") {
-            val signingDirectory = file("E:/只比主题/moxtu-app/key")
+            val signingDirectory = file(
+                providers.gradleProperty("moxtuSigningDir").orNull
+                    ?: System.getenv("MOXTU_SIGNING_DIR")
+                    ?: "E:/只比主题/moxtu-app/key"
+            )
             val signingFile = signingDirectory.resolve("release.properties")
             if (signingFile.exists()) {
                 val properties = Properties().apply { signingFile.inputStream().use { load(it) } }
@@ -34,8 +38,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
         }
     }
     compileOptions {

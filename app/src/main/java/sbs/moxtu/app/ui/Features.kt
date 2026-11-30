@@ -20,17 +20,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import coil.ImageLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import sbs.moxtu.app.data.*
+import sbs.moxtu.app.createAppImageLoader
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal val LocalFeatureSiteUrl = staticCompositionLocalOf { "" }
+internal val LocalFeatureImageLoader = staticCompositionLocalOf<ImageLoader> { error("Feature image loader is not provided") }
 
 @Composable
 fun AccountScreen(vm: AppViewModel, navigate: (String) -> Unit) {
@@ -163,7 +166,12 @@ fun AccountScreen(vm: AppViewModel, navigate: (String) -> Unit) {
 @Composable
 fun FeatureScreen(key: String, vm: AppViewModel, onBack: () -> Unit, navigate: (String) -> Unit) {
     val prefs by vm.prefs.collectAsState()
-    CompositionLocalProvider(LocalFeatureSiteUrl provides prefs.site.rootUrl) { FeatureRouteScreen(key, vm, onBack, navigate) }
+    val context = LocalContext.current
+    val imageLoader = remember(context, prefs.site.allowHttp) { createAppImageLoader(context, prefs.site.allowHttp) }
+    CompositionLocalProvider(
+        LocalFeatureSiteUrl provides prefs.site.rootUrl,
+        LocalFeatureImageLoader provides imageLoader,
+    ) { FeatureRouteScreen(key, vm, onBack, navigate) }
 }
 
 @Composable
@@ -515,8 +523,13 @@ internal fun featureImageUrl(value: String): String? = runCatching {
 
 internal fun featureOpenUrl(context: Context, url: String, vm: AppViewModel) {
     val uri = runCatching { Uri.parse(url) }.getOrNull()
-    if (uri == null || uri.scheme?.lowercase() !in setOf("https", "http") || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrEmpty()) {
+    val scheme = uri?.scheme?.lowercase()
+    if (uri == null || scheme !in setOf("https", "http") || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrEmpty()) {
         vm.message("站点未返回有效的网页地址")
+        return
+    }
+    if (scheme == "http" && !vm.prefs.value.site.allowHttp) {
+        vm.message("当前站点未允许 HTTP 网页")
         return
     }
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { vm.message("未找到可打开网页的浏览器") }

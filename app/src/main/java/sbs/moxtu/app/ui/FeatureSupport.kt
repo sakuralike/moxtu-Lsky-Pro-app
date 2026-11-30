@@ -244,7 +244,7 @@ internal fun FeatureAiTask(vm: AppViewModel, id: String, onBack: () -> Unit) {
                 FeatureSection("生成的图片")
                 Text(photo.str("name", photo.str("filename")))
                 val url = photo.str("public_url")
-                AsyncImage(model = featureImageUrl(photo.str("thumbnail_url", url)), contentDescription = photo.str("name"), modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 300.dp))
+                AsyncImage(model = featureImageUrl(photo.str("thumbnail_url", url)), contentDescription = photo.str("name"), modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 300.dp), imageLoader = LocalFeatureImageLoader.current)
                 if (url.isNotBlank()) {
                     TextButton(onClick = { featureCopy(context, url); vm.message("图片地址已复制") }) { Text("复制图片地址") }
                     TextButton(onClick = { featureOpenUrl(context, url, vm) }) { Text("打开原图") }

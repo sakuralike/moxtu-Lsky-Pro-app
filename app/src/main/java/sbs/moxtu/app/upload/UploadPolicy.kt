@@ -1,8 +1,16 @@
 package sbs.moxtu.app.upload
 
 object UploadPolicy {
-    fun canRun(taskSite: String, taskScope: String, activeSite: String, activeScope: String?): Boolean =
-        taskSite == activeSite && (taskScope == "guest" || taskScope == activeScope)
+    fun canRun(
+        taskSite: String,
+        taskScope: String,
+        activeSite: String,
+        activeScope: String?,
+        taskAllowHttp: Boolean = false,
+        activeAllowHttp: Boolean = false,
+    ): Boolean =
+        taskSite == activeSite && taskAllowHttp == activeAllowHttp &&
+            (taskScope == "guest" || taskScope == activeScope)
 
     fun interruptedState(bytesSent: Long): String = if (bytesSent > 0) "UNCERTAIN" else "PAUSED"
 

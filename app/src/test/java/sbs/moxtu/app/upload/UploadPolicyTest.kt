@@ -16,6 +16,11 @@ class UploadPolicyTest {
         assertTrue(UploadPolicy.canRun("official", "guest", "official", "account-a"))
         assertFalse(UploadPolicy.canRun("official", "guest", "third-party", null))
     }
+    @Test fun taskCannotRunAfterHttpPermissionChanges() {
+        assertTrue(UploadPolicy.canRun("site", "guest", "site", null, true, true))
+        assertFalse(UploadPolicy.canRun("site", "guest", "site", null, true, false))
+        assertFalse(UploadPolicy.canRun("site", "guest", "site", null, false, true))
+    }
     @Test fun uncertainWritesMustNotBeAutomaticallyRepeated() {
         assertEquals("UNCERTAIN", UploadPolicy.interruptedState(1))
         assertEquals("PAUSED", UploadPolicy.interruptedState(0))

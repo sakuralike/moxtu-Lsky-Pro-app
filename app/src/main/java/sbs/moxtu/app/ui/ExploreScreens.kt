@@ -26,6 +26,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
+import sbs.moxtu.app.createAppImageLoader
 import sbs.moxtu.app.data.*
 
 @Composable
@@ -34,6 +35,7 @@ fun ExploreScreen(vm: AppViewModel, navigate: (String) -> Unit) {
     val info by vm.info.collectAsState()
     val session by vm.session.collectAsState()
     val context = LocalContext.current
+    val imageLoader = remember(context, prefs.site.allowHttp) { createAppImageLoader(context, prefs.site.allowHttp) }
     if (prefs.site.version == ApiVersion.V1) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -59,7 +61,7 @@ fun ExploreScreen(vm: AppViewModel, navigate: (String) -> Unit) {
         }
         return
     }
-    compositionKey(prefs.site.key) {
+    CompositionLocalProvider(LocalFeatureImageLoader provides imageLoader) { compositionKey(prefs.site.key) {
         var type by remember { mutableStateOf("photos") }
         var page by remember { mutableIntStateOf(1) }
         var search by remember { mutableStateOf("") }
@@ -115,7 +117,7 @@ fun ExploreScreen(vm: AppViewModel, navigate: (String) -> Unit) {
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable
@@ -123,7 +125,9 @@ fun ExploreDetailScreen(key: String, vm: AppViewModel, onBack: () -> Unit, navig
     val prefs by vm.prefs.collectAsState()
     val session by vm.session.collectAsState()
     val info by vm.info.collectAsState()
-    CompositionLocalProvider(LocalFeatureSiteUrl provides prefs.site.rootUrl) {
+    val context = LocalContext.current
+    val imageLoader = remember(context, prefs.site.allowHttp) { createAppImageLoader(context, prefs.site.allowHttp) }
+    CompositionLocalProvider(LocalFeatureSiteUrl provides prefs.site.rootUrl, LocalFeatureImageLoader provides imageLoader) {
     if (prefs.site.version == ApiVersion.V1 || info == null || key.startsWith("explore-") && !info!!.config.obj("app").bool("enable_explore") || session != null && !vm.can("explore:read")) {
         FeaturePage("公开内容", onBack) { item { Text(when { prefs.site.version == ApiVersion.V1 -> "API v1 未提供此项公开内容接口。"; info == null -> "尚未取得站点配置，请先连接站点。"; session != null && !vm.can("explore:read") -> "当前令牌未获浏览公开内容权限。"; else -> "此站点未开启广场。" }) } }
     } else compositionKey(key, prefs.site.key, session?.scope) {
@@ -147,7 +151,7 @@ private fun ExploreTile(row: JsonObject, album: Boolean, click: () -> Unit) {
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         val url = if (album) row.arr("covers").firstOrNull().asString() else row.str("thumbnail_url", row.str("public_url"))
-        if (url.isNotBlank()) AsyncImage(model = featureImageUrl(url), contentDescription = row.str("name"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.medium))
+        if (url.isNotBlank()) AsyncImage(model = featureImageUrl(url), contentDescription = row.str("name"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.medium), imageLoader = LocalFeatureImageLoader.current)
         else Surface(Modifier.fillMaxWidth().aspectRatio(1f), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Box(Modifier.padding(20.dp)) { Text(if (row.bool("is_locked")) "加密相册" else "暂无封面", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -170,7 +174,7 @@ private fun ExplorePhoto(vm: AppViewModel, id: String, onBack: () -> Unit, navig
         featureLoadState(load)
         if (load.data != null) {
             item {
-                AsyncImage(model = featureImageUrl(row.str("public_url", row.str("thumbnail_url"))), contentDescription = row.str("name"), modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 440.dp).clickable { fullscreen = true })
+                AsyncImage(model = featureImageUrl(row.str("public_url", row.str("thumbnail_url"))), contentDescription = row.str("name"), modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 440.dp).clickable { fullscreen = true }, imageLoader = LocalFeatureImageLoader.current)
                 Text(row.str("name"), style = MaterialTheme.typography.headlineSmall)
                 if (row.str("intro").isNotBlank()) FeatureRichText(row.str("intro"), vm)
                 Text("${row.int("width")} × ${row.int("height")} · ${row.str("extension").uppercase()}", style = MaterialTheme.typography.bodySmall)
@@ -250,8 +254,8 @@ private fun ExploreUser(vm: AppViewModel, username: String, onBack: () -> Unit, 
     FeaturePage(row.str("name", "用户主页"), onBack) {
         featureLoadState(load)
         if (load.data != null) item {
-            if (row.str("background_url").isNotBlank()) AsyncImage(model = featureImageUrl(row.str("background_url")), contentDescription = "用户主页背景", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(150.dp))
-            if (row.str("avatar_url").isNotBlank()) AsyncImage(model = featureImageUrl(row.str("avatar_url")), contentDescription = "用户头像", contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp).clip(CircleShape))
+            if (row.str("background_url").isNotBlank()) AsyncImage(model = featureImageUrl(row.str("background_url")), contentDescription = "用户主页背景", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(150.dp), imageLoader = LocalFeatureImageLoader.current)
+            if (row.str("avatar_url").isNotBlank()) AsyncImage(model = featureImageUrl(row.str("avatar_url")), contentDescription = "用户头像", contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp).clip(CircleShape), imageLoader = LocalFeatureImageLoader.current)
             Text(row.str("name"), style = MaterialTheme.typography.headlineMedium)
             Text("@${row.str("username", username)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (row.str("bio").isNotBlank()) Text(row.str("bio"))
@@ -323,7 +327,7 @@ private fun LazyListScope.explorePhotoRows(rows: List<JsonObject>, select: (Json
 @Composable
 private fun ExploreAuthor(user: JsonObject, navigate: (String) -> Unit) {
     if (user.str("username").isNotBlank()) ListItem(headlineContent = { Text(user.str("name", user.str("username"))) }, supportingContent = { Text("@${user.str("username")}") }, leadingContent = {
-        if (user.str("avatar_url").isNotBlank()) AsyncImage(model = featureImageUrl(user.str("avatar_url")), contentDescription = "作者头像", contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp).clip(CircleShape))
+        if (user.str("avatar_url").isNotBlank()) AsyncImage(model = featureImageUrl(user.str("avatar_url")), contentDescription = "作者头像", contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp).clip(CircleShape), imageLoader = LocalFeatureImageLoader.current)
     }, trailingContent = { Text("主页 ›") }, modifier = Modifier.clickable { navigate("explore-user:${user.str("username")}") })
 }
 
@@ -387,7 +391,7 @@ private fun ExplorePhotoViewer(photo: JsonObject, vm: AppViewModel, dismiss: () 
         Surface(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(photo.str("name", photo.str("filename", "图片")), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); TextButton(onClick = dismiss) { Text("关闭") } }
-                AsyncImage(model = featureImageUrl(photo.str("public_url", photo.str("thumbnail_url"))), contentDescription = photo.str("name"), modifier = Modifier.fillMaxWidth().weight(1f))
+                AsyncImage(model = featureImageUrl(photo.str("public_url", photo.str("thumbnail_url"))), contentDescription = photo.str("name"), modifier = Modifier.fillMaxWidth().weight(1f), imageLoader = LocalFeatureImageLoader.current)
                 if (photo.str("intro").isNotBlank()) Text(photo.str("intro"), maxLines = 3)
                 Text("${photo.int("width")} × ${photo.int("height")}", style = MaterialTheme.typography.bodySmall)
                 ExploreImageActions(photo, vm)
