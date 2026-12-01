@@ -30,6 +30,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -374,6 +377,7 @@ private fun UploadOptions(vm: AppViewModel, uris: List<Uri>, dismiss: () -> Unit
 @Composable
 private fun SettingsScreen(vm: AppViewModel, back: () -> Unit) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf(if (prefs.site.isOfficial) "" else prefs.site.rootUrl) }
     var http by rememberSaveable { mutableStateOf(prefs.site.allowHttp) }
@@ -381,6 +385,9 @@ private fun SettingsScreen(vm: AppViewModel, back: () -> Unit) {
     var detected by remember { mutableStateOf<SiteConfig?>(null) }
     var problem by remember { mutableStateOf("") }
     var confirmHttp by remember { mutableStateOf(false) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf("") }
+    var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     fun check() {
         checking = true
         problem = ""
@@ -452,6 +459,30 @@ private fun SettingsScreen(vm: AppViewModel, back: () -> Unit) {
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text("萌心图床 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(
+                    enabled = !checkingUpdate,
+                    onClick = {
+                        checkingUpdate = true
+                        updateStatus = ""
+                        scope.launch {
+                            try {
+                                availableUpdate = AppUpdateClient.check()
+                                if (availableUpdate == null) updateStatus = "已是最新版本"
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                updateStatus = "检查更新失败，请重试"
+                            } finally {
+                                checkingUpdate = false
+                            }
+                        }
+                    },
+                ) { Text(if (checkingUpdate) "正在检查…" else "检查更新") }
+                if (updateStatus.isNotEmpty()) {
+                    Text(updateStatus, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
             Text("当前站点：${prefs.site.rootUrl}\n接口：${prefs.site.version.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("HTTPS 站点需要有效证书。HTTP 确认不会关闭 HTTPS 证书校验。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -460,6 +491,19 @@ private fun SettingsScreen(vm: AppViewModel, back: () -> Unit) {
         text = { Text("此站点未使用加密连接，登录信息、Token 和图片可能被网络中的其他人读取。只在你信任的网络和站点使用。") },
         confirmButton = { TextButton(onClick = { http = true; confirmHttp = false; detected = null }) { Text("允许此站点") } },
         dismissButton = { TextButton(onClick = { confirmHttp = false }) { Text("取消") } })
+    availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { availableUpdate = null },
+            title = { Text("发现新版本 ${update.versionName}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    availableUpdate = null
+                    featureOpenUrl(context, update.releasePage, vm)
+                }) { Text("前往下载") }
+            },
+            dismissButton = { TextButton(onClick = { availableUpdate = null }) { Text("稍后") } },
+        )
+    }
 }
 
 @Composable
