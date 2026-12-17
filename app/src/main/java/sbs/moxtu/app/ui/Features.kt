@@ -94,7 +94,7 @@ fun AccountScreen(vm: AppViewModel, navigate: (String) -> Unit) {
                     } else {
                         Text(profile.str("email", profile.str("username")), style = MaterialTheme.typography.bodyMedium)
                         if (profile.containsKey("total_storage")) {
-                            Text("已用 ${featureBytes(profile.str("used_storage").toDoubleOrNull() ?: 0.0)} / ${featureBytes(profile.str("total_storage").toDoubleOrNull() ?: 0.0)}")
+                            Text("已用 ${featureBytes((profile.str("used_storage").toDoubleOrNull() ?: 0.0) * 1024)} / ${featureBytes((profile.str("total_storage").toDoubleOrNull() ?: 0.0) * 1024)}")
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Surface(
@@ -126,6 +126,7 @@ fun AccountScreen(vm: AppViewModel, navigate: (String) -> Unit) {
         if (session != null && isV2) {
             item { FeatureSection("我的空间") }
             val accountEntries = buildList {
+                if (prefs.site.isOfficial) add("tasks" to "任务中心")
                 if (vm.can("user:share:read")) add("shares" to "我的分享")
                 if (vm.can("user:group:read") || vm.can("user:capacity:read")) add("subscriptions" to "角色组与容量")
                 add("plans" to "套餐中心")
@@ -202,6 +203,13 @@ private fun FeatureRouteScreen(key: String, vm: AppViewModel, onBack: () -> Unit
         }
         return
     }
+    val isTaskFeature = key.substringBefore(':') in setOf("tasks", "task")
+    if (isTaskFeature && (!prefs.site.isOfficial || prefs.site.version != ApiVersion.V2)) {
+        FeaturePage("任务中心", onBack) {
+            item { Text("任务中心仅对官方图床 API v2 账号开放。") }
+        }
+        return
+    }
     val requiredRead = when (key.substringBefore(':')) {
         "profile" -> "user:profile:read"
         "settings-user" -> "user:profile:write"
@@ -216,7 +224,7 @@ private fun FeatureRouteScreen(key: String, vm: AppViewModel, onBack: () -> Unit
     }
     val hasPermission = (requiredRead == null || vm.can(requiredRead)) && (key != "settings-user" || vm.can("user:profile:read"))
     val hasSubscriptionPermission = key != "subscriptions" || vm.can("user:group:read") || vm.can("user:capacity:read")
-    if (!isPublicFeature && (info == null || !hasPermission || !hasSubscriptionPermission)) {
+    if (!isPublicFeature && !isTaskFeature && (info == null || !hasPermission || !hasSubscriptionPermission)) {
         FeaturePage("站点权限", onBack) {
             item {
                 Text(prefs.site.rootUrl, style = MaterialTheme.typography.bodySmall)
@@ -232,6 +240,8 @@ private fun FeatureRouteScreen(key: String, vm: AppViewModel, onBack: () -> Unit
     }
     compositionKey(key, prefs.site.key, session?.scope) {
         when {
+            key == "tasks" -> FeatureTasks(vm, onBack)
+            key.startsWith("task:") -> FeatureTaskDetail(vm, key.substringAfter(':').toLongOrNull(), onBack)
             key == "profile" -> FeatureProfile(vm, onBack)
             key == "register" -> FeatureRegistration(vm, onBack, navigate)
             key == "forgot" -> FeatureForgot(vm, onBack)

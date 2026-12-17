@@ -376,7 +376,7 @@ fun PhotoScreen(vm: AppViewModel, onBack: () -> Unit, navigate: (String) -> Unit
         }
         item {
             Text(current.name, style = MaterialTheme.typography.titleLarge)
-            SelectionContainer { Text("${current.width} × ${current.height} · ${featureBytes(current.size.toDouble())}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            SelectionContainer { Text("${current.width} × ${current.height} · ${featureBytes(current.size.toDouble() * 1024)}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             current.raw.str("created_at").takeIf(String::isNotBlank)?.let { Text(featureDate(it), style = MaterialTheme.typography.bodySmall) }
             if (current.raw.str("intro").isNotBlank()) SelectionContainer { Text(current.raw.str("intro"), Modifier.padding(top = 8.dp)) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { current.raw.arr("tags").forEach { tag -> AssistChip(onClick = {}, label = { Text(tag.asObject().str("name", tag.asString())) }) } }

@@ -1,10 +1,13 @@
 package sbs.moxtu.app.ui
 
 import android.app.Application
+import android.database.Cursor
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,6 +53,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private var memoryClient: LskyClient? = null
     private var memoryScope = ""
+    private var memoryTaskClient: MoxtuTaskClient? = null
+    private var memoryTaskScope = ""
     private var photoPage = 0
     private var albumPage = 0
     private var photoQuery = ""
@@ -68,6 +73,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 photosBusy = false
                 albumsBusy = false
                 memoryClient = null
+                memoryTaskClient = null
                 session.value = app.store.session(it)
                 info.value = null
                 photos.value = emptyList()
@@ -109,6 +115,78 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         auth: Boolean = true,
         headers: Map<String, String> = emptyMap(),
     ): JsonElement = client().request(method, path, query, body, auth, headers)
+
+    suspend fun taskClient(): MoxtuTaskClient {
+        val site = prefs.value.site
+        val saved = app.store.session(site)
+        require(tasksAvailable(site, saved != null)) { "当前站点未启用官方任务中心" }
+        val key = "${site.key}|${saved!!.scope}"
+        if (memoryTaskClient == null || memoryTaskScope != key) {
+            memoryTaskClient = MoxtuTaskClient.forOfficial(site, saved.token)
+            memoryTaskScope = key
+        }
+        return memoryTaskClient!!
+    }
+
+    private suspend fun prepareTaskPhoto(uri: Uri): Pair<File, Pair<String, String>> = withContext(Dispatchers.IO) {
+        require(uri.scheme == "content") { "不支持的图片来源" }
+        val mime = app.contentResolver.getType(uri) ?: "image/*"
+        require(mime.startsWith("image/")) { "只能选择图片文件" }
+        var name = "task-${System.currentTimeMillis()}.jpg"
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor: Cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.let { name = it }
+        }
+        val safeName = name.substringAfterLast('/').substringAfterLast('\\').take(240)
+        val file = File(app.cacheDir, "task-upload-${UUID.randomUUID()}")
+        try {
+            app.contentResolver.openInputStream(uri)?.use { input ->
+                file.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("无法读取所选图片")
+            require(file.length() > 0) { "图片内容为空" }
+            require(file.length() <= 100L * 1024 * 1024) { "单个图片不能超过 100 MB" }
+            file to (safeName to mime)
+        } catch (error: Throwable) {
+            file.delete()
+            throw error
+        }
+    }
+
+    suspend fun uploadTaskPhoto(uri: Uri): Photo {
+        val (file, descriptor) = prepareTaskPhoto(uri)
+        try {
+            var siteInfo = info.value
+            if (siteInfo?.storages.isNullOrEmpty()) {
+                siteInfo = client().initialize()
+                info.value = siteInfo
+            }
+            val storageId = siteInfo?.storages?.firstOrNull()?.id
+                ?: error("当前账号没有可用的存储策略")
+            val maximum = siteInfo.group.obj("group").obj("options").int("max_upload_size")
+            require(maximum <= 0 || file.length() <= maximum.toLong() * 1024) { "文件超过当前角色组大小限制" }
+            return client().upload(
+                file,
+                descriptor.first,
+                descriptor.second,
+                mapOf("storage_id" to storageId, "is_public" to "0"),
+            ) { _, _ -> }
+        } finally {
+            file.delete()
+        }
+    }
+
+    suspend fun createTaskPhotoShare(photoIds: List<Long>): Long {
+        require(photoIds.isNotEmpty()) { "请先上传图片" }
+        val result = client().request(
+            "POST",
+            "user/shares",
+            body = buildJsonObject {
+                put("type", "photo")
+                put("ids", JsonArray(photoIds.map(::JsonPrimitive)))
+                put("password", "")
+            },
+        ).asObject()
+        return result.long("id").also { require(it > 0) { "图片分享创建失败" } }
+    }
 
     suspend fun login(identifier: String, loginPassword: String, loginType: String = "email") {
         require(identifier.isNotBlank() && loginPassword.isNotEmpty()) { "请输入账号和密码" }
@@ -155,6 +233,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (scope != null) app.database.cache().clear("${site.key}|$scope|")
             session.value = null
             memoryClient = null
+            memoryTaskClient = null
             photos.value = emptyList()
             albums.value = emptyList()
             info.value = null

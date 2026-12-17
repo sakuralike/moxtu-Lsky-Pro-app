@@ -128,7 +128,7 @@ internal fun FeatureSubscriptions(vm: AppViewModel, onBack: () -> Unit, navigate
         items(rows, key = { it.str("id") }) { row ->
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (type == "groups") row.obj("group").str("name", "角色组") else featureBytes(row.str("capacity").toDoubleOrNull() ?: 0.0), style = MaterialTheme.typography.titleLarge)
+                    Text(if (type == "groups") row.obj("group").str("name", "角色组") else featureBytes((row.str("capacity").toDoubleOrNull() ?: 0.0) * 1024), style = MaterialTheme.typography.titleLarge)
                     if (type == "groups") {
                         Text(row.obj("group").str("intro"))
                         val options = row.obj("group").obj("options")
