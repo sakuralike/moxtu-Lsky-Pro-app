@@ -2,12 +2,14 @@ package sbs.moxtu.app.data
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
@@ -108,7 +110,23 @@ class MoxtuTaskClient internal constructor(
 
     suspend fun access(): TaskAccess {
         val data = request("GET", "access").asObject()
-        return TaskAccess(data.bool("eligible"), data.bool("is_admin"))
+        val eligible = (data["eligible"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        val admin = (data["is_admin"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        if (eligible == null || admin == null) {
+            throw ApiException("任务接口返回结构不兼容")
+        }
+        return TaskAccess(eligible, admin)
+    }
+
+    suspend fun isAvailable(): Boolean {
+        return try {
+            access()
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     suspend fun tasks(): List<MoxtuTask> = request("GET", "tasks").objects().map(::parseTask)
@@ -158,7 +176,7 @@ class MoxtuTaskClient internal constructor(
             "任务 API 路径不合法"
         }
         val url = base.resolve(path.trimStart('/')) ?: throw IllegalArgumentException("任务 API 路径不合法")
-        require(isScopedApiUrl(base, url)) { "任务 API 路径超出官方范围" }
+        require(isScopedApiUrl(base, url)) { "任务 API 路径超出站点范围" }
         return url.newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
@@ -195,7 +213,7 @@ class MoxtuTaskClient internal constructor(
                             throw ApiException("任务接口发生重定向，已停止发送凭据", result.code)
                         }
                         if (result.code == 404) {
-                            throw ApiException("官方任务中心尚未启用或任务不存在", result.code)
+                            throw ApiException("当前站点任务中心尚未启用或任务不存在", result.code)
                         }
                         if (result.code == 401) {
                             throw ApiException("登录状态已失效，请重新登录", result.code)
@@ -219,15 +237,18 @@ class MoxtuTaskClient internal constructor(
     }
 
     companion object {
-        fun forOfficial(site: SiteConfig, token: String): MoxtuTaskClient? {
-            if (!site.isOfficial || site.version != ApiVersion.V2 || token.isBlank()) return null
+        fun forSite(site: SiteConfig, token: String): MoxtuTaskClient? {
+            if (site.version != ApiVersion.V2 || token.isBlank()) return null
             return MoxtuTaskClient(site.rootUrl.toHttpUrl(), token)
         }
     }
 }
 
-fun tasksAvailable(site: SiteConfig, loggedIn: Boolean): Boolean =
-    loggedIn && site.isOfficial && site.version == ApiVersion.V2
+fun taskCenterSupported(site: SiteConfig, loggedIn: Boolean): Boolean =
+    loggedIn && site.version == ApiVersion.V2
+
+internal fun taskProbeKey(site: SiteConfig, scope: String?): String =
+    "${site.key}|${scope ?: "guest"}"
 
 private fun parseTask(row: JsonObject): MoxtuTask {
     val validator = row.obj("validator_config")

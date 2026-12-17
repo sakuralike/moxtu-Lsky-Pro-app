@@ -40,6 +40,7 @@ fun AccountScreen(vm: AppViewModel, navigate: (String) -> Unit) {
     val prefs by vm.prefs.collectAsState()
     val session by vm.session.collectAsState()
     val info by vm.info.collectAsState()
+    val loading by vm.loading.collectAsState()
     val context = LocalContext.current
     val profile = info?.profile ?: JsonObject(emptyMap())
     val appConfig = info?.config?.obj("app") ?: JsonObject(emptyMap())
@@ -47,6 +48,16 @@ fun AccountScreen(vm: AppViewModel, navigate: (String) -> Unit) {
     val recoveryAllowed = appConfig.bool("user_email_verify") || appConfig.bool("user_phone_verify")
     val isV2 = prefs.site.version == ApiVersion.V2
     var confirmLogout by remember { mutableStateOf(false) }
+    val probeKey = taskProbeKey(prefs.site, session?.scope)
+    var taskAvailable by remember(probeKey) { mutableStateOf(prefs.site.isOfficial) }
+    LaunchedEffect(probeKey, info, loading) {
+        taskAvailable = when {
+            !isV2 || session == null -> false
+            prefs.site.isOfficial -> true
+            loading || info == null -> taskAvailable
+            else -> vm.taskClient().isAvailable()
+        }
+    }
     LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -126,7 +137,7 @@ fun AccountScreen(vm: AppViewModel, navigate: (String) -> Unit) {
         if (session != null && isV2) {
             item { FeatureSection("我的空间") }
             val accountEntries = buildList {
-                if (prefs.site.isOfficial) add("tasks" to "任务中心")
+                if (taskAvailable) add("tasks" to "任务中心")
                 if (vm.can("user:share:read")) add("shares" to "我的分享")
                 if (vm.can("user:group:read") || vm.can("user:capacity:read")) add("subscriptions" to "角色组与容量")
                 add("plans" to "套餐中心")
@@ -204,9 +215,9 @@ private fun FeatureRouteScreen(key: String, vm: AppViewModel, onBack: () -> Unit
         return
     }
     val isTaskFeature = key.substringBefore(':') in setOf("tasks", "task")
-    if (isTaskFeature && (!prefs.site.isOfficial || prefs.site.version != ApiVersion.V2)) {
+    if (isTaskFeature && prefs.site.version != ApiVersion.V2) {
         FeaturePage("任务中心", onBack) {
-            item { Text("任务中心仅对官方图床 API v2 账号开放。") }
+            item { Text("任务中心仅支持 API v2 站点。") }
         }
         return
     }

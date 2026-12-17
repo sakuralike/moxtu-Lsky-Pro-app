@@ -119,10 +119,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun taskClient(): MoxtuTaskClient {
         val site = prefs.value.site
         val saved = app.store.session(site)
-        require(tasksAvailable(site, saved != null)) { "当前站点未启用官方任务中心" }
-        val key = "${site.key}|${saved!!.scope}"
+        require(taskCenterSupported(site, saved != null)) { "当前站点未启用任务中心" }
+        val key = taskProbeKey(site, saved!!.scope)
         if (memoryTaskClient == null || memoryTaskScope != key) {
-            memoryTaskClient = MoxtuTaskClient.forOfficial(site, saved.token)
+            memoryTaskClient = MoxtuTaskClient.forSite(site, saved.token)
             memoryTaskScope = key
         }
         return memoryTaskClient!!
@@ -217,6 +217,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             session.value = app.store.session(site)
             memoryClient = next
             memoryScope = "${site.key}|${session.value?.scope}"
+            memoryTaskClient = null
             photos.value = emptyList()
             albums.value = emptyList()
             info.value = null

@@ -80,7 +80,7 @@ private fun rememberTaskCenterState(vm: AppViewModel): TaskCenterState {
     val session by vm.session.collectAsState()
     val state = remember(vm, prefs.site.key, session?.scope) { TaskCenterState() }
     LaunchedEffect(state, state.revision) {
-        if (tasksAvailable(prefs.site, session != null)) state.load(vm)
+        if (taskCenterSupported(prefs.site, session != null)) state.load(vm)
         else {
             state.loading = false
             state.access = null
@@ -115,8 +115,8 @@ internal fun FeatureTasks(vm: AppViewModel, onBack: () -> Unit) {
         state.reload()
         vm.refresh()
     }) { Text("刷新") } }) {
-        if (!tasksAvailable(prefs.site, session != null)) {
-            item { Text("任务中心仅对已登录的官方图床 API v2 账号开放。") }
+        if (!taskCenterSupported(prefs.site, session != null)) {
+            item { Text("任务中心仅对已登录的 API v2 账号开放。") }
             return@FeaturePage
         }
         if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -225,7 +225,7 @@ internal fun FeatureTaskDetail(vm: AppViewModel, taskId: Long?, onBack: () -> Un
         selectedUris = uris.take(need)
     }
     LaunchedEffect(taskId, prefs.site.key, session?.scope, revision) {
-        if (!tasksAvailable(prefs.site, session != null)) return@LaunchedEffect
+        if (!taskCenterSupported(prefs.site, session != null)) return@LaunchedEffect
         if (taskId == null) {
             error = "任务编号无效"
             loading = false
@@ -266,8 +266,8 @@ internal fun FeatureTaskDetail(vm: AppViewModel, taskId: Long?, onBack: () -> Un
         onBack = onBack,
         action = { if (result == null) TextButton(onClick = { revision++; vm.refresh() }) { Text("刷新") } },
     ) {
-        if (!tasksAvailable(prefs.site, session != null)) {
-            item { Text("任务中心仅对已登录的官方图床 API v2 账号开放。") }
+        if (!taskCenterSupported(prefs.site, session != null)) {
+            item { Text("任务中心仅对已登录的 API v2 账号开放。") }
             return@FeaturePage
         }
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -473,7 +473,7 @@ internal fun remainingSeconds(serverTime: Double?, eligibleAt: Double?, received
 private fun taskFailureMessage(error: Throwable): String = when ((error as? ApiException)?.statusCode) {
     401 -> "登录或会话验证失败，请重新登录后重试。"
     403 -> "当前账号没有任务参与资格，或登录令牌权限不足。${error.message.orEmpty()}"
-    404 -> "官方任务系统尚未启用，或任务当前不可用。"
+    404 -> "当前站点任务中心尚未启用，或任务不可用。"
     409, 410 -> error.message ?: "任务状态已变化，请刷新后重试。"
     else -> error.message ?: "任务请求失败，请重试。"
 }

@@ -8,6 +8,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -30,7 +31,7 @@ class MoxtuTaskClientTest {
     }
 
     @Test
-    fun officialTaskClientUsesRootScopedApiAndBearerToken() = runBlocking {
+    fun taskClientUsesRootScopedApiAndBearerToken() = runBlocking {
         server.enqueue(json("""{"status":"success","data":{"eligible":true,"is_admin":false}}"""))
         server.enqueue(json("""{"status":"success","data":[{"id":4,"title":"看广告","type":"ad","validator_config":{},"reward_config":{"capacity_kib":1024,"duration_seconds":60},"countdown_seconds":5,"period":"daily","max_claims":2,"reward_type":"capacity","claim_status":"pending","claims_remaining":1}]}"""))
 
@@ -50,22 +51,62 @@ class MoxtuTaskClientTest {
     }
 
     @Test
-    fun taskFeatureIsRestrictedToLoggedInOfficialApiV2() {
-        assertTrue(tasksAvailable(SiteConfig(), true))
-        assertFalse(tasksAvailable(SiteConfig(), false))
-        assertFalse(tasksAvailable(SiteConfig().copy(version = ApiVersion.V1), true))
-        assertFalse(tasksAvailable(SiteConfig.normalize("https://example.com"), true))
-        assertNotNull(MoxtuTaskClient.forOfficial(SiteConfig(), "token"))
-        assertNull(MoxtuTaskClient.forOfficial(SiteConfig.normalize("https://example.com"), "token"))
+    fun taskCenterSupportsLoggedInApiV2Sites() {
+        val thirdParty = SiteConfig.normalize("https://example.com")
+        assertTrue(taskCenterSupported(SiteConfig(), true))
+        assertTrue(taskCenterSupported(thirdParty, true))
+        assertFalse(taskCenterSupported(SiteConfig(), false))
+        assertFalse(taskCenterSupported(SiteConfig().copy(version = ApiVersion.V1), true))
+        assertNotNull(MoxtuTaskClient.forSite(SiteConfig(), "token"))
+        assertNotNull(MoxtuTaskClient.forSite(thirdParty, "token"))
+        assertNull(MoxtuTaskClient.forSite(SiteConfig().copy(version = ApiVersion.V1), "token"))
+        assertNull(MoxtuTaskClient.forSite(thirdParty, ""))
+    }
+
+    @Test
+    fun taskProbeKeysAreIsolatedBySiteAndCredentialScope() {
+        val first = SiteConfig.normalize("https://example.com")
+        val second = SiteConfig.normalize("https://other.example")
+        assertNotEquals(taskProbeKey(first, "alpha"), taskProbeKey(second, "alpha"))
+        assertNotEquals(taskProbeKey(first, "alpha"), taskProbeKey(first, "beta"))
+        assertNotEquals(taskProbeKey(first, "alpha"), taskProbeKey(first, null))
     }
 
     @Test
     fun deploymentPrefixIsPreservedAndTraversalIsRejected() {
         val prefixed = MoxtuTaskClient(server.url("/lsky/").toString().toHttpUrl(), "token")
         assertEquals("/lsky/api/moxtu/tasks/9/click", prefixed.resolve("tasks/9/click").encodedPath)
+        val thirdParty = MoxtuTaskClient.forSite(SiteConfig.normalize("https://example.com/lsky"), "token")
+        assertNotNull(thirdParty)
+        assertEquals("/lsky/api/moxtu/access", thirdParty!!.resolve("access").encodedPath)
         listOf("../outside", "../../outside", "%2e%2e/outside", "https://example.com/a.png", "//example.com/api/moxtu/").forEach { path ->
             assertThrows(path, IllegalArgumentException::class.java) { prefixed.resolve(path) }
         }
+    }
+
+    @Test
+    fun availabilityProbeRequiresACompleteJsonEnvelope() = runBlocking {
+        server.enqueue(json("""{"status":"success","data":{"eligible":false,"is_admin":false}}"""))
+        assertTrue(client.isAvailable())
+        assertEquals("/api/moxtu/access", server.takeRequest().path)
+
+        server.enqueue(json("""{"status":"success","data":{}}"""))
+        assertFalse(client.isAvailable())
+
+        server.enqueue(json("""{"status":"success","data":{"eligible":"true","is_admin":false}}"""))
+        assertFalse(client.isAvailable())
+
+        server.enqueue(MockResponse().setResponseCode(404).setBody("not found"))
+        assertFalse(client.isAvailable())
+
+        server.enqueue(MockResponse().setResponseCode(401))
+        assertFalse(client.isAvailable())
+
+        server.enqueue(MockResponse().setResponseCode(403))
+        assertFalse(client.isAvailable())
+
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html>not found</html>"))
+        assertFalse(client.isAvailable())
     }
 
     @Test
@@ -104,6 +145,11 @@ class MoxtuTaskClientTest {
             assertEquals(302, error.statusCode)
             assertEquals("Bearer task-token", server.takeRequest().getHeader("Authorization"))
             assertEquals(0, other.requestCount)
+
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", other.url("/api/moxtu/access")))
+            assertFalse(client.isAvailable())
+            assertEquals("Bearer task-token", server.takeRequest().getHeader("Authorization"))
+            assertEquals(0, other.requestCount)
         } finally {
             other.shutdown()
         }
@@ -114,7 +160,7 @@ class MoxtuTaskClientTest {
         server.enqueue(MockResponse().setResponseCode(404).setBody("not found"))
         val error = assertThrows(ApiException::class.java) { runBlocking { client.access() } }
         assertEquals(404, error.statusCode)
-        assertEquals("官方任务中心尚未启用或任务不存在", error.message)
+        assertEquals("当前站点任务中心尚未启用或任务不存在", error.message)
     }
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
