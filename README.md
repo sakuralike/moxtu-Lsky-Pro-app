@@ -12,8 +12,6 @@
 | `main` | Android 客户端源码 |
 | `task-theme` | 任务主题源码（PHP 主题、SQL 迁移、Vue 前端源码） |
 
-任务主题分支不包含构建产物、服务器配置、凭证、数据库备份或生产环境文件。
-
 ## Android 客户端
 
 ### 主要功能
@@ -50,7 +48,7 @@ Windows 使用 `gradlew.bat`。Debug APK 输出到 `app/build/outputs/apk/debug/
 - `moxtu-release.jks`
 - `release.properties`，包含 `storePassword` 和 `keyPassword`
 
-签名别名固定为 `moxtu`。不要把签名文件或密码提交到仓库。
+签名别名固定为 `moxtu`。
 
 ### 任务中心接入规则
 
